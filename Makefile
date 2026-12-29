@@ -171,6 +171,13 @@ test-host-lan: $(BIN)/host_lan_test
 	$(BIN)/host_lan_test
 .PHONY: test-host-lan
 
+$(BIN)/host_mame_output_test: $(OBJ)/tests/host_mame_output_test.o
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(LAN_LIBS)
+test-host-mame-output: $(BIN)/host_mame_output_test
+	$(BIN)/host_mame_output_test
+.PHONY: test-host-mame-output
+
 .PHONY: test-host-gamepads
 
 $(BIN)/android_touch_controller_test: $(OBJ)/tests/android_touch_controller_test.o $(OBJ)/tools/android/app/src/main/cpp/touch_controller.o

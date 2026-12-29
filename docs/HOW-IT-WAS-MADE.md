@@ -7481,6 +7481,41 @@ matches the interpreter, and the result matches the cabinet. Each needs differen
 An input test, a decoder comparison, a frame-level priority regression and a CPU lockstep are
 complementary; none substitutes for the others.
 
+## Lamps and the wheel's motor board
+
+The games write their lamps through the I/O board's own program: port 5 of the 315-5338A on the
+first board, port 3 on Wing War's. That byte was already kept (`model1::m_lamps`) but went nowhere.
+VR's commands to the wheel's motor board go out on port 4, which the board model ignored; the port's
+last value was already in its saved state, so `drive_board()` only reads it. The board's input from
+the motor board still reads 0xff, MAME's default, so the game gets no answer from one.
+
+`src/host/mame_output.h` sends both as MAME's two output modules do, with MAME's names for its
+Model 1 driver: `digit1` for the lamp byte, `out0` to `out7` for its bits, `digit0` for the motor
+board. The names of the bits are in each game's `profile.cpp`. It reads them on the main thread after
+each live frame, so a change within a frame that is gone by its end isn't sent. Boot frames run
+unseen aren't sent either. The window and the sockets each have a thread of their own: a client that
+stops reading is dropped, and never holds up the game.
+
+Differences from MAME, on purpose:
+
+- The network output listens to this computer only (127.0.0.1); MAME's listens to the whole network.
+- A new network client gets every value at once, not only the game's name.
+- Clients' pause and save state commands are ignored.
+- `digit0` is sent only with Wheel force feedback on, and is 0x10 (no force) while the game is
+  paused, in a menu, a replay, the free camera or fast forward, during a restart, and after 250 ms
+  without a frame. Dragging the window's title bar on Windows stops the frames, with the last force
+  still on otherwise. A crash can't send anything: the client has to notice that itself.
+
+DaytonaDriveFeedbackUSB presses F5 to get past MAME's warning screen from learning the game's name
+until it hears `pause = 0`. F5 is the render scale here, so that is said again after the name.
+
+`M1_OUTPUT_TRACE=1` logs every change with its frame number, whatever is switched on. `make
+test-host-mame-output` checks the settings, the text over TCP, clients that leave or stop reading, a
+port in use and the wheel's releases; built for Windows it also checks the window messages with a
+client of its own, without announcing itself to the desktop's other programs. These checks don't
+need ROMs. They don't show that VR sends motor commands with its default settings, or how a real
+motor board takes them.
+
 ## Where to look
 
 - `src/rt/native.cpp`, `src/rt/analyse.cpp`: the start-up recompiler and code discovery. `assets/games/vf/vf_map.txt` is its
@@ -7489,6 +7524,7 @@ complementary; none substitutes for the others.
 - `tools/model1lock.cpp`: the lockstep checker. Start here to see what "identical" means.
 - `src/machine/`: the Model 1 board (`model1*.cpp`): memory map, TGP glue, video, sky, sound, the I/O board.
 - `src/host/main.cpp`, `scene_sync.h`, `gpu_compose.h`: the host, pacing, governor, scene sync and GPU compositing.
+- `src/host/mame_output.h`: the lamps and the wheel's motor board for other programs, as MAME sends them.
 - `src/gpu/`, `src/machine/model1_gpu.cpp`: the GPU renderer (Metal, SDL_GPU and their shaders).
 - `tools/model1run.cpp`, `tools/model1script.cpp`: the headless runner and the scripted test harness. `tools/model1cov.cpp` makes
   the coverage runs the map comes from.

@@ -270,6 +270,38 @@ A disconnected player's car may remain on track until the current race ends.
 running the same game version. Allow local-network access or firewall permission
 if asked. Try a regular home network instead of guest Wi-Fi, and disconnect any VPN.
 
+### Cabinet lamps and force feedback
+
+The game can send its button lamps, and the commands for the cabinet's steering wheel motor,
+to other programs in the same way as MAME. Everything is off until you turn it on in **Outputs**,
+at the end of the menu:
+
+- **Windows messages:** for Windows programs that follow MAME's lamps, such as MAMEHooker or
+  DaytonaDriveFeedbackUSB. Run both programs with the same rights (not only one as administrator).
+- **Network (TCP):** MAME's network output on port 8000, for programs on the same computer.
+- **Wheel force feedback:** also sends the wheel motor's commands, for a cabinet's motor board.
+  It does not drive ordinary USB wheels.
+
+| Output | Meaning |
+| --- | --- |
+| `digit1` | All the lamps as one number |
+| `out0`, `out1` | Coin counters |
+| `out2` | Start |
+| `out3` to `out6` | VR1 (red), VR2 (blue), VR3 (yellow), VR4 (green) |
+| `out7` | Race leader |
+| `digit0` | Wheel motor command |
+
+The outputs are Player 1's. The wheel is released while the game is paused, in a menu or replay,
+restarting, or not responding.
+
+> [!WARNING]
+> If the game crashes, the program driving the motor may hold the last force. Keep the motor's
+> power switch within reach, and try the lamps with the motor off first.
+
+To choose for one run only, start the game with `--mame-output off|windows|network|both` and
+`--mame-output-wheel on|off`. Press **F9** to see the lamps and motor commands in the title bar,
+even with every output off.
+
 ### Screenshots
 
 | Big Forest · Beginner | Acropolis · Expert |

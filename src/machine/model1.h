@@ -452,6 +452,8 @@ public:
 	uint8_t m_inputs[3] = { 0xff, 0xff, 0xff };
 	std::array<uint8_t, 8> m_analog_inputs{};
 	uint8_t m_lamps = 0;
+	// The last command to the wheel's motor board (VR), 0 without the real I/O board.
+	uint8_t drive_board() const { return m_ioboard ? m_ioboard->drive_board() : 0; }
 	// Sound: the board runs alongside when enabled; its output (stereo, m1audio::OUT_RATE)
 	// collects here until the host takes it.
 	void enable_sound();

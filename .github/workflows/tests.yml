@@ -52,6 +52,7 @@ jobs:
           make -j3 \
             test-host-gamepads \
             test-host-fullscreen \
+            test-host-mame-output \
             test-mb86233 \
             test-model1io-adc \
             test-model1-sky \

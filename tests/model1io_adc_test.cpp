@@ -32,4 +32,15 @@ int main()
 	io.mem_w(0x8000, 0x01);
 	assert(read_adc(io, 0) == 0xa5);
 	assert(read_adc(io, 1) == 0xff);
+
+	// port 4, the wheel's motor board: the last command is kept, apart from the lamps on port 5
+	assert(io.drive_board() == 0);
+	io.mem_w(0x8004, 0x35);
+	io.mem_w(0x8005, 0x14);
+	assert(io.drive_board() == 0x35 && io.outputs == 0x14);
+	const auto saved = io.save_state();
+	io.mem_w(0x8004, 0x60);
+	assert(io.drive_board() == 0x60);
+	io.load_state(saved);
+	assert(io.drive_board() == 0x35);
 }
