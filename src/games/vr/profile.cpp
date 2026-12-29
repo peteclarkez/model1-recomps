@@ -23,7 +23,10 @@ const io_profile IO_PROFILE{
 	  host_axis::none, host_axis::none, host_axis::none, host_axis::none, host_axis::none },
 	{ analog_kind::centered, analog_kind::pedal, analog_kind::pedal },
 	// FE67D4/FE683E clamp the pedals before scaling them to 0-255.
-	{ { {}, { 0x38, 0xc0 }, { 0x38, 0xa0 } } }
+	{ { {}, { 0x38, 0xc0 }, { 0x38, 0xa0 } } },
+	{}, false,
+	{ "Coin counter 1", "Coin counter 2", "Start", "VR1 (Red)", "VR2 (Blue)", "VR3 (Yellow)", "VR4 (Green)", "Race leader" },
+	true
 };
 
 }

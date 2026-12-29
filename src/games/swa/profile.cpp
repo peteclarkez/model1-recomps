@@ -31,7 +31,8 @@ const io_profile IO_PROFILE{
 	  analog_kind::centered, analog_kind::centered, analog_kind::centered, analog_kind::centered },
 	{ { { 27, 227, true }, { 27, 227, false }, { 28, 228, false }, {},
 		{ 27, 227, true }, { 27, 227, false }, {}, {} } },
-	{ 0, 0, 0, 0, 1, 1, 0, 0 }
+	{ 0, 0, 0, 0, 1, 1, 0, 0 }, false,
+	{ "Coin counter 1", "Coin counter 2", "Start", "", "Pilot VR", "", "", "" }
 };
 
 }

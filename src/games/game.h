@@ -63,6 +63,9 @@ struct io_profile
 	std::array<analog_range, 8> analog_ranges{};
 	std::array<uint8_t, 8> analog_player{};                // whose pad and keys drive the channel (0, 1)
 	bool standin_analog = false;                           // direct inputs for a game-specific I/O bridge
+	// The I/O board's output byte, bit 0 first (as MAME's model1.cpp has them): lamps and coin counters.
+	std::array<std::string_view, 8> outputs{};
+	bool drive_board = false;                              // the wheel's motor board is on the I/O board (VR)
 
 	uint8_t analog_port(size_t channel, uint8_t host) const
 	{

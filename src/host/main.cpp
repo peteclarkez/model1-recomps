@@ -43,6 +43,7 @@
 #if defined(_WIN32) || defined(__ANDROID__)
 #include <SDL3/SDL_main.h>   // platform entry point (and UTF-8 argv on Windows)
 #endif
+#include "mame_output.h"     // (winsock2.h, which goes before windows.h)
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -264,6 +265,34 @@ static menu_page make_display_root(menu_page picture, menu_page quality, menu_pa
 		std::move(screen_summary), {}, [push_page, screen] { push_page(screen); }});
 	root.items.push_back(back_item());
 	return root;
+}
+
+// The Outputs page. `saved` is the player's choice, which the command line may be over: a change here
+// is to what's in use, and that one is kept.
+static menu_page make_outputs_menu(mame_output &outputs, mame_output::options &saved, std::function<void()> changed, menu_item back)
+{
+	menu_page page{"Outputs", "The cabinet's lamps for other programs, as MAME sends them.", {}};
+	auto toggle = [&outputs, &saved, changed](const char *label, const char *help, bool mame_output::options::*which) {
+		return menu_item{label, help, [&outputs, which] { return std::string(outputs.current().*which ? "On" : "Off"); },
+			[&outputs, &saved, changed, which](int) {
+				auto now = outputs.current();
+				now.*which = !(now.*which);
+				outputs.set(now);
+				saved.*which = now.*which;
+				changed();
+			}};
+	};
+	auto add_status = [&](const std::string &status) { if (!status.empty()) page.items.push_back({status, "", {}, {}, {}, true}); };
+	if (mame_output::has_windows) {
+		page.items.push_back(toggle("Windows messages", "For programs on this computer that follow MAME's lamps, such as MAMEHooker.", &mame_output::options::windows));
+		add_status(outputs.windows_status());
+	}
+	page.items.push_back(toggle("Network (TCP)", "MAME's network output, for programs on this computer (port 8000).", &mame_output::options::network));
+	add_status(outputs.network_status());
+	if (outputs.drive_board())
+		page.items.push_back(toggle("Wheel force feedback", "Also sends the commands for the wheel's motor. For a cabinet's motor board: keep its power switch within reach.", &mame_output::options::wheel));
+	page.items.push_back(std::move(back));
+	return page;
 }
 
 static menu_page make_display_menu(display_menu_actions actions)
@@ -812,6 +841,7 @@ struct settings
 	std::string auto_3d;    // Auto's findings, per render scale and antialiasing ("3x1:g,2x0:c")
 	std::string roms_folder;   // where the player keeps the game's zip (vf.zip, vr.zip) (roms_folder = ...; read before the game starts, kept as written)
 	std::string lan_name;
+	mame_output::options outputs;   // the lamps and the wheel's motor board, for other programs
 	bool fullscreen = false, timings = false, arcade = false, smooth_bg = false, show_fps = false;
 	player_controls ctl[2];
 
@@ -862,6 +892,7 @@ struct settings
 			if (valid_lan_name(it->second)) lan_name = it->second;
 			else fprintf(stderr, "settings: invalid LAN name; a new name will be generated\n");
 		}
+		outputs.load(kv);
 		for (int p = 0; p < 2; p++) ctl[p].load(kv, p, controls);
 		if (game) game->load_settings(kv);
 		// settings from before the Menu button: Arcade mode's View tapped was a coin. It stays one
@@ -901,6 +932,7 @@ struct settings
 		if (!auto_3d.empty()) fprintf(f, "auto_3d = %s\nauto_3d_build = %s\n", auto_3d.c_str(), BUILD);
 		if (!roms_folder.empty()) fprintf(f, "roms_folder = %s\n", roms_folder.c_str());
 		if (!lan_name.empty()) fprintf(f, "lan_name = %s\n", lan_name.c_str());
+		outputs.save(f);
 		for (int p = 0; p < 2; p++) ctl[p].save(f, p, game.controls());
 		const bool flushed = flush_to_disk(f);
 		if (fclose(f) == 0 && flushed && replace_file(path, tmp)) return true;
@@ -1268,7 +1300,8 @@ struct local_cabinet
 };
 
 int run_two_cabinets(model1::regions regions, const std::string &data_dir, const std::string &assets,
-					 int arg_scale, int arg_aspect, bool interp, cabinet_layout layout, int fullscreen, bool bitmap_fonts)
+					 int arg_scale, int arg_aspect, bool interp, cabinet_layout layout, int fullscreen, bool bitmap_fonts,
+					 const mame_output::overrides &output_args)
 {
 	constexpr int monitor_slot = 4;
 	std::array<std::unique_ptr<local_cabinet>, 5> cabinets;
@@ -1476,6 +1509,8 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 	int paired_racers = pair ? cabinet_count : 0;
 	for (int p = 1; p < cabinet_count; p++)
 		cabinets[p]->game->sync_shared_settings(cabinets[0]->machine);
+	const auto &io_profile = game::get_io_profile(host_game());
+	mame_output outputs(host_game().name, io_profile.outputs, io_profile.drive_board);   // (player 1's cabinet)
 	const bool trace_attract = getenv("M1_ATTRACT_TRACE") != nullptr;
 	std::array<int, 5> trace_phase{-1, -1, -1, -1, -1};
 	std::array<uint32_t, 5> trace_camera{};
@@ -1498,6 +1533,7 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 			}
 	};
 	auto boot = [&] {
+		outputs.hold(true);
 		for (int p = 0; p < instance_count(); p++) {
 			if (!cabinets[p]) continue;
 			auto &c = cabinets[p];
@@ -1539,6 +1575,7 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 		fprintf(stderr, "two cabinets: linked boot did not complete\n");
 		return 1;
 	}
+	outputs.set(output_args.over(cabinets[0]->config.outputs));
 	auto show_arcade_boot = [&] {
 		if (pc_mode) return;
 		for (int p = 0; p < instance_count(); p++) {
@@ -2775,6 +2812,9 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 		}
 		return true;
 	};
+	auto outputs_page = [&] {
+		return make_outputs_menu(outputs, cabinets[0]->config.outputs, [&] { cabinets[0]->settings_dirty = true; }, back_item());
+	};
 	auto lan_page = [&] {
 		menu_page page{"LAN", lan_two_players ? "Two computers on the same local network; one player on each." :
 			"Two to four computers on the same local network; one racer on each.", {}};
@@ -2976,6 +3016,10 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 		if (cabinet_count == 1 && cabinets[0]->game->supports_lan())
 			page.items.push_back({"LAN", "Create or find a local-network room. No IP addresses required.", {}, {},
 				[&] { lan_open_requested = true; lan_open_plays_attract = menu_plays_attract; join_overlay.close(); }});
+#ifndef __ANDROID__
+		page.items.push_back({"Outputs", "The cabinet's lamps and wheel motor, for other programs.", {}, {},
+			[&] { join_overlay.push(outputs_page()); }});
+#endif
 		if (on_demand && cabinet_count > 1)
 			page.items.push_back({cabinet_count == 2 ? "Remove Player 2" : "Return to solo play",
 				"Save all players' settings and restart in single-player mode. Other players can join again with Start.",
@@ -3060,6 +3104,9 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 	uint64_t perf_sim_total = 0, perf_mix_total = 0, perf_present_total = 0, perf_idle_total = 0;
 	uint64_t perf_loops = 0;
 	std::array<uint64_t, 5> perf_render_total{}, perf_render_count{};
+	std::string perf_title;             // F9's title, the outputs after it
+	bool outputs_changed = perf_enabled;
+	uint64_t next_outputs_title = 0;
 	std::vector<uint64_t> perf_frame_intervals, perf_sim_samples, perf_present_samples;
 	std::array<std::vector<uint64_t>, 5> perf_render_samples;
 	auto percentile_ms = [](std::vector<uint64_t> values, double percentile) {
@@ -3795,6 +3842,10 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 	};
 	auto finish_frame = [&](bool lan_boot_frame, uint64_t sim_ns) {
 		if (lan_boot_frame) ++lan_boot_frames;
+		else {
+			auto &first = cabinets[0]->machine;
+			outputs_changed = outputs.update(first.m_lamps, first.drive_board(), first.frame_number()) || outputs_changed;
+		}
 		const bool boot_complete = lan_booting && cabinets[0]->game->local_boot_complete(cabinets[0]->machine);
 		if (boot_complete) {
 			lan_booting = false;
@@ -3954,6 +4005,7 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 		}
 		if (lan_now >= next_lan_menu) {
 			join_overlay.update_page(lan_page());
+			join_overlay.update_page(outputs_page());
 			next_lan_menu = lan_now + 250;
 		}
 		// The desktop smoke tests use the same event timeline as the single-cabinet host.
@@ -4582,6 +4634,8 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 							return 1;
 						}
 					}
+					perf_title.clear();
+					outputs_changed = true;
 					reset_perf();
 				} else if (event.key.scancode == SDL_SCANCODE_F12) {
 					screenshot_pending = true;
@@ -4749,6 +4803,7 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 			}
 		}
 		if (!running) break;
+		outputs.hold(paused || lan_booting || fast_forward || join_overlay.is_open() || replay_active() || free_camera_machine(0).free_cam());
 		const uint64_t camera_now = SDL_GetTicksNS();
 		const float camera_dt = float(std::clamp(double(camera_now - free_cam_last) / 1e9, 0.0, 0.1));
 		free_cam_last = camera_now;
@@ -5626,11 +5681,9 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 				host_window_title(), perf_frames / seconds, double(perf_sim_total) / perf_frames / 1e6,
 				double(render_total) / std::max<uint64_t>(1, render_count) / 1e6,
 				double(perf_present_total) / std::max<size_t>(1, perf_present_samples.size()) / 1e6);
-			for (int p = 0; p < cabinet_count; p++)
-				if (!SDL_SetWindowTitle(cabinets[p]->display->window, title)) {
-					fprintf(stderr, "two cabinets: timing title: %s\n", SDL_GetError());
-					return 1;
-				}
+			perf_title = title;
+			outputs_changed = true;
+			next_outputs_title = 0;
 			fprintf(stderr, "two cabinets perf: %d cabinet(s), %d frames in %.2fs (%.1f fps), "
 				"frame interval p50/p95/max %.2f/%.2f/%.2f ms (%d >26ms), "
 				"emulation avg/p95/max %.2f/%.2f/%.2f ms (%d >%.2fms), "
@@ -5650,7 +5703,19 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 				perf_present_samples.size() / seconds,
 				double(perf_idle_total) / std::max<uint64_t>(1, perf_loops) / 1e6,
 				double(perf_loops) / perf_frames);
+			fprintf(stderr, "two cabinets outputs: %s\n", outputs.describe().c_str());
 			reset_perf();
+		}
+		// (the outputs as they change, up to ten times a second: a title is slow to set)
+		if (perf_enabled && outputs_changed && SDL_GetTicks() >= next_outputs_title) {
+			outputs_changed = false;
+			next_outputs_title = SDL_GetTicks() + 100;
+			const std::string title = (perf_title.empty() ? host_window_title() : perf_title) + " | " + outputs.describe();
+			for (int p = 0; p < cabinet_count; p++)
+				if (!SDL_SetWindowTitle(cabinets[p]->display->window, title.c_str())) {
+					fprintf(stderr, "two cabinets: timing title: %s\n", SDL_GetError());
+					return 1;
+				}
 		}
 		if (quit_after < 0 && now >= next_save) { autosave(); next_save = now + 60000000000ull; }
 		// A setting that changes while the menu is closed (F9, the full-screen key, a closed Live Monitor window, a join):
@@ -5696,6 +5761,7 @@ int run_two_cabinets(model1::regions regions, const std::string &data_dir, const
 			SDL_DelayNS(deadline - wait_started);
 		if (perf_enabled) perf_idle_total += SDL_GetTicksNS() - wait_started;
 	}
+	outputs.set({});   // (before the saves: the wheel isn't left pulling meanwhile)
 	fprintf(stderr, "two cabinets: %d frames, %d cabinet(s) running, %llu/%llu link exchanges, %llu ahead frames (%llu LAN, %llu early)\n", frames, cabinet_count,
 		(unsigned long long)(pair ? pair->status(0).exchanges : 0),
 		(unsigned long long)(pair ? pair->status(1).exchanges : 0), (unsigned long long)ahead_frames,
@@ -5831,6 +5897,7 @@ int main(int argc, char **argv)
 	long replay_until = -1;   // --replay-until N: hand over after the recording's first N frames
 	input_replay::recording replay, record;
 	bool recording = false;
+	mame_output::overrides output_args;
 	std::string arg_roms;   // --roms <folder>: where the player's zip is (over M1_ROMS and settings.ini's roms_folder)
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
@@ -5861,6 +5928,22 @@ int main(int argc, char **argv)
 			}
 			if (player) link_player = int(value);
 			else { link_port = int(value); link_port_set = true; }
+		}
+		else if (a == "--mame-output") {
+			if (++i == argc || !output_args.parse_output(argv[i])) {
+				fprintf(stderr, "--mame-output needs %s\n", mame_output::has_windows ? "off, windows, network or both" : "off or network");
+				return 2;
+			}
+		}
+		else if (a == "--mame-output-wheel") {
+			if (++i == argc || !output_args.parse_wheel(argv[i])) {
+				fprintf(stderr, "--mame-output-wheel needs on or off\n");
+				return 2;
+			}
+			if (*output_args.wheel && !game::get_io_profile(host_game()).drive_board) {
+				fprintf(stderr, "--mame-output-wheel: %s has no force feedback wheel\n", host_title());
+				return 2;
+			}
 		}
 		else if (a == "--roms" && i + 1 < argc) arg_roms = argv[++i];
 		else if (a.rfind("--roms=", 0) == 0) arg_roms = a.substr(7);
@@ -6045,7 +6128,7 @@ int main(int argc, char **argv)
 	if (local_pair_mode) {
 #ifdef M1_NATIVE
 		return run_two_cabinets(std::move(game), dir, find_assets(), arg_scale, arg_aspect, interp,
-			(split_screen || automatic_local_multiplayer) ? layout : cabinet_layout::windows, arg_full, bitmap_fonts);
+			(split_screen || automatic_local_multiplayer) ? layout : cabinet_layout::windows, arg_full, bitmap_fonts, output_args);
 #else
 		fprintf(stderr, "two-cabinet modes require the native host build\n");
 		return 2;
@@ -6220,8 +6303,11 @@ int main(int argc, char **argv)
 #endif
 	scene_sync sync;                     // clean scene changes (the menu's Display page)
 	sync.enabled = true;                 // always: it is a fix, not a choice
+	const auto &io_profile = game::get_io_profile(host_game());
+	mame_output outputs(host_game().name, io_profile.outputs, io_profile.drive_board);
 	// Reset; the PC build then runs through the boot screen (about 3.5 s of settings text) unseen.
 	auto boot = [&] {
+		outputs.hold(true);
 		m.reset();
 		if (!interp) rec::attach(m.cpu(), host_game().name);   // a fresh game stack
 		m.forget_camera();   // (past_boot: this boot's)
@@ -6247,6 +6333,7 @@ int main(int argc, char **argv)
 	if (link.failed()) return 1;
 	if (!replay_mode && game_part.booted()) boot();   // replays must start at frame zero, without operator-setting changes
 	if (link.failed()) return 1;
+	outputs.set(output_args.over(cfg.outputs));
 
 	// Video is a must (with a message if it fails: a player's build has no console); sound and
 	// pads aren't: without a sound device the game keeps time by the clock.
@@ -7014,6 +7101,9 @@ int main(int argc, char **argv)
 	constexpr bool force_frame_timings = false;
 #endif
 	perf_stats perf{ force_frame_timings || cfg.timings || getenv("M1_PERF") != nullptr };
+	std::string perf_title;               // F9's title, the outputs after it
+	bool outputs_changed = perf.show;
+	uint64_t next_outputs_title = 0, next_outputs_page = 0;
 	if (force_frame_timings) fprintf(stderr, "frame timing diagnostics: always enabled in this build (phase breakdown)\n");
 	// No load governor: the render scale, antialiasing and frame rate are the player's.
 	uint64_t started_at = 0;              // (the first picture: the log's start)
@@ -7300,6 +7390,7 @@ int main(int argc, char **argv)
 		p.items.push_back(back_item());
 		return p;
 	};
+	auto outputs_page = [&] { return make_outputs_menu(outputs, cfg.outputs, [&] { cfg_dirty = true; }, back_item()); };
 	auto game_page = [&] {
 		menu_page p{ "Game", "", {} };
 		if (game_part.has_play_style()) p.items.push_back({ "Play style",
@@ -7588,6 +7679,9 @@ int main(int argc, char **argv)
 		for (menu_item &i : game_part.menu_items()) p.items.push_back(std::move(i));   // (the game's own pages)
 		p.items.push_back({ "Controls", "Each player's controller, keys and buttons.", {}, {}, [&] { menu.push(controls_page()); } });
 		for (menu_item &i : game_part.menu_items_after_controls()) p.items.push_back(std::move(i));
+#ifndef __ANDROID__
+		p.items.push_back({ "Outputs", "The cabinet's lamps and wheel motor, for other programs.", {}, {}, [&] { menu.push(outputs_page()); } });
+#endif
 		p.items.push_back(quit_item([&] { running = false; }));
 		return p;
 	};
@@ -8003,6 +8097,7 @@ int main(int argc, char **argv)
 	auto after_frame = [&](bool ff) -> bool {
 				game_part.after_frame();
 				game_run++;
+				outputs_changed = outputs.update(m.m_lamps, m.drive_board(), m.frame_number()) || outputs_changed;
 #ifdef __ANDROID__
 				if (!m.smooth()) auto_tick();
 #endif
@@ -8580,7 +8675,7 @@ int main(int argc, char **argv)
 					if (replay_mode) SDL_SetWindowTitle(win, paused ? (std::string(host_window_title()) + ": manual play paused - P to play").c_str() : host_window_title());
 					if (paused) save_recording("paused");
 				}
-				else if (e.key.scancode == SDL_SCANCODE_F9 && !force_frame_timings) { perf.show = cfg.timings = !perf.show; cfg_dirty = true; if (!perf.show) present_shape(); }
+				else if (e.key.scancode == SDL_SCANCODE_F9 && !force_frame_timings) { perf.show = cfg.timings = !perf.show; cfg_dirty = true; perf_title.clear(); outputs_changed = true; if (!perf.show) present_shape(); }
 				else if (e.key.scancode == SDL_SCANCODE_F3) {
 					if (race_replay_active) stop_race_replay();
 					if ((e.key.mod & SDL_KMOD_SHIFT) && game_part.supports_quick_restart_race()) {
@@ -8901,6 +8996,12 @@ int main(int argc, char **argv)
 		race_replay_audio_cursor = race_replay_active ? race_replay_player->position() : 0;
 		race_replay_audio_direction = replay_audio_direction;
 		race_replay_audio_eligible = replay_audio_now;
+		outputs.hold(paused || menu.is_open() || race_replay_active || free_camera_machine().free_cam() ||
+			SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_TAB]);
+		if (menu.is_open() && SDL_GetTicks() >= next_outputs_page) {   // (who's connected)
+			next_outputs_page = SDL_GetTicks() + 250;
+			menu.update_page(outputs_page());
+		}
 		if (!paused && (!menu.is_open() || menu_plays_attract)) {
 			// Run the game by its clock (frame_clock): the frames it has passed, however often the
 			// screen comes round (a 30 or 15 fps limit runs 2 or 4 frames a pass), and more at once if
@@ -9559,8 +9660,10 @@ int main(int argc, char **argv)
 						 host_window_title(),
 						 cfg.scale, 120 / secs, perf.shown / secs, perf.work / (secs * 1e7), perf.emu / (secs * FRAME_HZ) / 1e6, perf.emu_max / 1e6,
 						 perf.present / 120e6, perf.starved);
-				SDL_SetWindowTitle(win, t);
-				fprintf(stderr, "%s\n", t);
+				perf_title = t;
+				outputs_changed = true;
+				next_outputs_title = 0;
+				fprintf(stderr, "%s  %s\n", t, outputs.describe().c_str());
 				if (force_frame_timings) {
 					const double ns_per_ms_window = perf.frames * 1e6;
 					fprintf(stderr, "frame phases (avg/max ms per pass): picture prep %.2f/%.2f "
@@ -9591,8 +9694,15 @@ int main(int argc, char **argv)
 			perf = perf_stats{ perf.show };
 			perf.since = SDL_GetTicksNS();
 		}
+		// (the outputs as they change, up to ten times a second: a title is slow to set)
+		if (perf.show && outputs_changed && SDL_GetTicks() >= next_outputs_title) {
+			outputs_changed = false;
+			next_outputs_title = SDL_GetTicks() + 100;
+			SDL_SetWindowTitle(win, ((perf_title.empty() ? host_window_title() : perf_title) + "  " + outputs.describe()).c_str());
+		}
 
 	}
+	outputs.set({});   // (before the saves: the wheel isn't left pulling meanwhile)
 
 	if (recorder.active()) {
 		if (!recorder.finish()) {

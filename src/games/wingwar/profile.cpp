@@ -28,7 +28,8 @@ const io_profile IO_PROFILE{
 	  analog_kind::centered, analog_kind::centered, analog_kind::centered, analog_kind::centered },
 	{ { { 0, 255, true }, { 0, 255, false }, { 1, 255, false }, {}, {}, {}, {}, {} } },
 	{ 0, 0, 0, 0, 0, 0, 0, 0 },
-	false
+	false,
+	{ "Coin counter 1", "", "Start", "View 1", "View 2", "View 3", "View 4", "" }
 };
 
 // The line-scrolled aircraft panel shares maps 0 and 2 with the stationary top/bottom artwork.

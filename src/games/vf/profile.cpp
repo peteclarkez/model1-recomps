@@ -20,7 +20,9 @@ const io_profile IO_PROFILE{
 	{ host_axis::none, host_axis::none, host_axis::none, host_axis::none,
 	  host_axis::none, host_axis::none, host_axis::none, host_axis::none },
 	{ analog_kind::centered, analog_kind::centered, analog_kind::centered, analog_kind::centered,
-	  analog_kind::centered, analog_kind::centered, analog_kind::centered, analog_kind::centered }
+	  analog_kind::centered, analog_kind::centered, analog_kind::centered, analog_kind::centered },
+	{}, {}, false,
+	{ "Coin counter 1", "Coin counter 2", "Start 1", "Start 2", "", "", "", "" }
 };
 
 }

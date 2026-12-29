@@ -48,6 +48,7 @@ public:
 	uint8_t inputs[3] = { 0xff, 0xff, 0xff };
 	uint8_t analog_inputs[8] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 	uint8_t outputs = 0;                      // lamps and coin counters
+	uint8_t drive_board() const { return m_port_value[4]; }   // the last command to the wheel's motor board
 
 	// The EEPROM's 64 16-bit words (the board's settings), for saving.
 	uint16_t eeprom[64];
